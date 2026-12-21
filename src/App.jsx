@@ -1,17 +1,32 @@
-import ThemeToggle from './components/ui/ThemeToggle';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
+import AppLayout from './components/layout/AppLayout';
+import Home from './pages/Home';
+import Community from './pages/Community';
+import ProblemRadar from './pages/ProblemRadar';
+import HelpExchange from './pages/HelpExchange';
+import ResourceFinder from './pages/ResourceFinder';
+import ImpactDashboard from './pages/ImpactDashboard';
+import Notifications from './pages/Notifications';
+import Profile from './pages/Profile';
+import Settings from './pages/Settings';
 
 export default function App() {
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-6 p-6">
-      <div className="glass rounded-2xl p-8 max-w-md w-full text-center space-y-4">
-        <h1 className="text-3xl font-bold bg-gradient-to-r from-brand-purple to-brand-cyan bg-clip-text text-transparent">
-          CommonGround
-        </h1>
-        <p className="text-sm opacity-75">
-          Don&apos;t just report problems. Help solve them.
-        </p>
-        <ThemeToggle />
-      </div>
-    </div>
+    <BrowserRouter>
+      <Routes>
+        <Route element={<AppLayout />}>
+          <Route index element={<Home />} />
+          <Route path="community" element={<Community />} />
+          <Route path="problem-radar" element={<ProblemRadar />} />
+          <Route path="help-exchange" element={<HelpExchange />} />
+          <Route path="resources" element={<ResourceFinder />} />
+          <Route path="impact" element={<ImpactDashboard />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="profile" element={<Profile />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
   );
 }
