@@ -1,8 +1,11 @@
-import { NavLink } from 'react-router';
-import { X } from 'lucide-react';
+import { NavLink, Link } from 'react-router';
+import { X, LogIn, LogOut } from 'lucide-react';
 import { NAV_ITEMS } from '../../data/navigation';
+import { useAuth } from '../../context/AuthContext';
 
 export default function Sidebar({ isOpen, onClose }) {
+  const { user, profile, signOut } = useAuth();
+
   return (
     <>
       {/* Mobile backdrop */}
@@ -56,8 +59,31 @@ export default function Sidebar({ isOpen, onClose }) {
           ))}
         </nav>
 
-        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] p-3 text-xs text-[var(--text-muted)]">
-          Phase 1 Prototype · Nepal
+        <div className="mt-4 rounded-xl border border-[var(--border-subtle)] p-3 text-xs space-y-2">
+          {user ? (
+            <>
+              <div className="truncate font-medium text-[var(--text-primary)]">
+                {profile?.full_name || user.email}
+              </div>
+              <div className="text-[var(--text-muted)] capitalize">{profile?.role || 'member'}</div>
+              <button
+                onClick={() => signOut()}
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <Link
+              to="/login"
+              onClick={onClose}
+              className="flex items-center gap-2 font-medium text-brand-purple hover:underline"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              Sign In / Register
+            </Link>
+          )}
         </div>
       </aside>
     </>
