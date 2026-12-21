@@ -1,2 +1,41 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand-purple: #8b5cf6;
+  --color-brand-purple-bright: #a855f7;
+  --color-brand-cyan: #06b6d4;
+  --color-brand-cyan-bright: #22d3ee;
+}
+
+:root {
+  --bg-app: #f8fafc;
+  --bg-surface: rgba(255, 255, 255, 0.8);
+  --border-subtle: rgba(15, 23, 42, 0.1);
+  --text-primary: #0f172a;
+  --text-muted: #475569;
+}
+
+.dark {
+  --bg-app: #0b0c10;
+  --bg-surface: rgba(20, 22, 30, 0.72);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --text-primary: #f1f5f9;
+  --text-muted: #94a3b8;
+}
+
+body {
+  background-color: var(--bg-app);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.glass {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
