@@ -26,19 +26,61 @@ function storeIds(id, ids) {
   }
 }
 
+async function fetchRows(table, query) {
+  try {
+    const { data, error } = await query;
+    if (error) {
+      if (!['42P01', 'PGRST205'].includes(error.code)) {
+        console.error(`Error loading ${table} activity:`, error);
+      }
+      return [];
+    }
+    return data || [];
+  } catch (error) {
+    console.error(`Error loading ${table} activity:`, error);
+    return [];
+  }
+}
+
 async function loadActivity(userId) {
-  const [posts, comments] = await Promise.all([
-    supabase.from('posts').select('id, title, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(20),
-    supabase.from('comments').select('id, content, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(20),
+  const [posts, ownComments, notifications, ownRequests, matchesAsHelper] = await Promise.all([
+    fetchRows('posts', supabase.from('posts').select('id, title, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(100)),
+    fetchRows('comments', supabase.from('comments').select('id, post_id, content, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(20)),
+    fetchRows('notifications', supabase.from('notifications').select('id, type, title, message, is_read, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(100)),
+    fetchRows('help_requests', supabase.from('help_requests').select('id, title').eq('author_id', userId)),
+    fetchRows('help_matches', supabase.from('help_matches').select('id, request_id, status, created_at').eq('helper_id', userId).order('created_at', { ascending: false }).limit(20)),
   ]);
+  const [postComments, matchesOnRequests] = await Promise.all([
+    posts.length
+      ? fetchRows('comments', supabase.from('comments').select('id, post_id, content, created_at').in('post_id', posts.map((post) => post.id)).order('created_at', { ascending: false }).limit(20))
+      : [],
+    ownRequests.length
+      ? fetchRows('help_matches', supabase.from('help_matches').select('id, request_id, status, created_at').in('request_id', ownRequests.map((request) => request.id)).order('created_at', { ascending: false }).limit(20))
+      : [],
+  ]);
+  const comments = [...new Map([...ownComments, ...postComments].map((comment) => [comment.id, comment])).values()];
+  const matches = [...new Map([...matchesAsHelper, ...matchesOnRequests].map((match) => [match.id, match])).values()];
+  const postTitles = new Map(posts.map((post) => [post.id, post.title]));
+  const requestTitles = new Map(ownRequests.map((request) => [request.id, request.title]));
   return [
-    ...(posts.data || []).map((post) => ({
+    ...notifications.map((item) => ({
+      id: item.id, kind: item.type === 'comment' ? 'comment' : 'notification',
+      type: item.type, title: item.title, detail: item.message,
+      created_at: item.created_at, is_read: item.is_read, persisted: true,
+    })),
+    ...posts.map((post) => ({
       id: `post-${post.id}`, kind: 'post', title: 'You shared a community post',
       detail: post.title, created_at: post.created_at,
     })),
-    ...(comments.data || []).map((comment) => ({
-      id: `comment-${comment.id}`, kind: 'comment', title: 'You joined a discussion',
+    ...comments.map((comment) => ({
+      id: `comment-${comment.id}`, kind: 'comment',
+      title: postTitles.has(comment.post_id) ? 'Comment on your post' : 'You joined a discussion',
       detail: comment.content, created_at: comment.created_at,
+    })),
+    ...matches.map((match) => ({
+      id: `match-${match.id}`, kind: 'match', title: 'Help Exchange match',
+      detail: `${requestTitles.get(match.request_id) || 'Help request'} · ${match.status}`,
+      created_at: match.created_at,
     })),
   ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
@@ -50,7 +92,6 @@ export default function Notifications() {
   const [readIds, setReadIds] = useState([]);
   const [filter, setFilter] = useState('All');
   const [loading, setLoading] = useState(true);
-  const [usingNotifications, setUsingNotifications] = useState(false);
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
@@ -68,19 +109,8 @@ export default function Notifications() {
     const load = async () => {
       const current = ++request;
       try {
-        const result = await supabase.from('notifications')
-          .select('id, type, title, message, is_read, created_at')
-          .eq('user_id', userId).order('created_at', { ascending: false }).limit(100);
-        const notificationsAvailable = !result.error;
-        const activity = notificationsAvailable
-          ? (result.data || []).map((item) => ({
-            id: item.id, kind: item.type === 'comment' ? 'comment' : 'notification',
-            type: item.type,
-            title: item.title, detail: item.message, created_at: item.created_at, is_read: item.is_read,
-          }))
-          : await loadActivity(userId);
+        const activity = await loadActivity(userId);
         if (active && current === request) {
-          setUsingNotifications(notificationsAvailable);
           setItems(activity);
           setLoading(false);
         }
@@ -116,21 +146,28 @@ export default function Notifications() {
   const markRead = async (ids) => {
     if (!userId || !ids.length) return;
     setFeedback('');
-    if (usingNotifications) {
+    const persistedIds = items.filter((item) => item.persisted && ids.includes(item.id)).map((item) => item.id);
+    let localIds = ids;
+    if (persistedIds.length) {
       try {
         const { error } = await supabase.from('notifications').update({ is_read: true })
-          .eq('user_id', userId).in('id', ids);
+          .eq('user_id', userId).in('id', persistedIds);
         if (!error) {
-          setItems((previous) => previous.map((item) => ids.includes(item.id) ? { ...item, is_read: true } : item));
-          return;
+          setItems((previous) => previous.map((item) => persistedIds.includes(item.id) ? { ...item, is_read: true } : item));
+          localIds = ids.filter((id) => !persistedIds.includes(id));
+        } else {
+          console.error('Error marking notifications as read:', error);
+          setFeedback('Read status was saved on this device only.');
         }
-      } catch {
+      } catch (error) {
+        console.error('Error marking notifications as read:', error);
         // Keep a local read marker if the update is unavailable.
+        setFeedback('Read status was saved on this device only.');
       }
-      setFeedback('Read status was saved on this device only.');
     }
+    if (!localIds.length) return;
     setReadIds((previous) => {
-      const next = [...new Set([...previous, ...ids])];
+      const next = [...new Set([...previous, ...localIds])];
       storeIds(userId, next);
       return next;
     });
