@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CheckCheck, MessageSquareText, Newspaper } from 'lucide-react';
+import { Bell, CheckCheck, HandHeart, HandHelping, Link2, MapPin, MessageSquareText, Newspaper } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import Card from '../components/ui/Card';
@@ -8,6 +8,15 @@ import Badge from '../components/ui/Badge';
 
 const filters = ['All', 'Unread', 'Activity'];
 const keyFor = (id) => `cg-read-activity-${id}`;
+const activityTypes = {
+  post: { label: 'Community', icon: Newspaper },
+  comment: { label: 'Community', icon: MessageSquareText },
+  problem: { label: 'Problem', icon: MapPin },
+  request: { label: 'Help Request', icon: HandHeart },
+  offer: { label: 'Help Offer', icon: HandHelping },
+  match: { label: 'Match', icon: Link2 },
+  notification: { label: 'Notification', icon: Bell },
+};
 
 function readStoredIds(id) {
   try {
@@ -30,9 +39,7 @@ async function fetchRows(table, query) {
   try {
     const { data, error } = await query;
     if (error) {
-      if (!['42P01', 'PGRST205'].includes(error.code)) {
-        console.error(`Error loading ${table} activity:`, error);
-      }
+      console.error(`Error loading ${table} activity:`, error);
       return [];
     }
     return data || [];
@@ -43,23 +50,28 @@ async function fetchRows(table, query) {
 }
 
 async function loadActivity(userId) {
-  const [posts, ownComments, notifications, ownRequests, matchesAsHelper] = await Promise.all([
+  const [posts, ownComments, notifications, ownRequests, ownOffers, problems, matchesAsHelper] = await Promise.all([
     fetchRows('posts', supabase.from('posts').select('id, title, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(100)),
     fetchRows('comments', supabase.from('comments').select('id, post_id, content, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(20)),
     fetchRows('notifications', supabase.from('notifications').select('id, type, title, message, is_read, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(100)),
-    fetchRows('help_requests', supabase.from('help_requests').select('id, title').eq('author_id', userId)),
+    fetchRows('help_requests', supabase.from('help_requests').select('id, title, status, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(100)),
+    fetchRows('help_offers', supabase.from('help_offers').select('id, title, status, created_at').eq('author_id', userId).order('created_at', { ascending: false }).limit(100)),
+    fetchRows('problems', supabase.from('problems').select('*').eq('reporter_id', userId).order('created_at', { ascending: false }).limit(100)),
     fetchRows('help_matches', supabase.from('help_matches').select('id, request_id, status, created_at').eq('helper_id', userId).order('created_at', { ascending: false }).limit(20)),
   ]);
-  const [postComments, matchesOnRequests] = await Promise.all([
+  const [postComments, matchesOnRequests, matchesOnOffers] = await Promise.all([
     posts.length
       ? fetchRows('comments', supabase.from('comments').select('id, post_id, content, created_at').in('post_id', posts.map((post) => post.id)).order('created_at', { ascending: false }).limit(20))
       : [],
     ownRequests.length
       ? fetchRows('help_matches', supabase.from('help_matches').select('id, request_id, status, created_at').in('request_id', ownRequests.map((request) => request.id)).order('created_at', { ascending: false }).limit(20))
       : [],
+    ownOffers.length
+      ? fetchRows('help_matches', supabase.from('help_matches').select('id, request_id, status, created_at').in('offer_id', ownOffers.map((offer) => offer.id)).order('created_at', { ascending: false }).limit(20))
+      : [],
   ]);
   const comments = [...new Map([...ownComments, ...postComments].map((comment) => [comment.id, comment])).values()];
-  const matches = [...new Map([...matchesAsHelper, ...matchesOnRequests].map((match) => [match.id, match])).values()];
+  const matches = [...new Map([...matchesAsHelper, ...matchesOnRequests, ...matchesOnOffers].map((match) => [match.id, match])).values()];
   const postTitles = new Map(posts.map((post) => [post.id, post.title]));
   const requestTitles = new Map(ownRequests.map((request) => [request.id, request.title]));
   return [
@@ -76,6 +88,20 @@ async function loadActivity(userId) {
       id: `comment-${comment.id}`, kind: 'comment',
       title: postTitles.has(comment.post_id) ? 'Comment on your post' : 'You joined a discussion',
       detail: comment.content, created_at: comment.created_at,
+    })),
+    ...problems.map((problem) => ({
+      id: `problem-${problem.id}`, kind: 'problem', title: 'Your problem report',
+      detail: `${problem.title} · ${problem.status || 'reported'}`,
+      created_at: problem.updated_at && new Date(problem.updated_at) > new Date(problem.created_at)
+        ? problem.updated_at : problem.created_at,
+    })),
+    ...ownRequests.map((request) => ({
+      id: `request-${request.id}`, kind: 'request', title: 'You requested help',
+      detail: `${request.title} · ${request.status}`, created_at: request.created_at,
+    })),
+    ...ownOffers.map((offer) => ({
+      id: `offer-${offer.id}`, kind: 'offer', title: 'You offered help',
+      detail: `${offer.title} · ${offer.status}`, created_at: offer.created_at,
     })),
     ...matches.map((match) => ({
       id: `match-${match.id}`, kind: 'match', title: 'Help Exchange match',
@@ -114,7 +140,8 @@ export default function Notifications() {
           setItems(activity);
           setLoading(false);
         }
-      } catch {
+      } catch (error) {
+        console.error('Error loading activity feed:', error);
         if (active && current === request) {
           setItems([]);
           setLoading(false);
@@ -205,12 +232,12 @@ export default function Notifications() {
         <div className="space-y-3">
           {visibleItems.map((item) => {
             const read = isRead(item);
-            const Icon = item.kind === 'post' ? Newspaper : item.kind === 'comment' ? MessageSquareText : Bell;
+            const { icon: Icon, label } = activityTypes[item.kind] || activityTypes.notification;
             return <Card key={item.id} className="flex gap-4">
               <div className="mt-0.5 self-start rounded-xl bg-brand-purple/10 p-3 text-brand-purple"><Icon className="h-5 w-5" /></div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-semibold">{item.title}</h2>{!read && <Badge tone="cyan">New</Badge>}
+                  <h2 className="font-semibold">{item.title}</h2><Badge tone="purple">{label}</Badge>{!read && <Badge tone="cyan">New</Badge>}
                 </div>
                 <p className="mt-1 line-clamp-2 text-sm text-[var(--text-muted)]">{item.detail}</p>
                 <p className="mt-3 text-xs text-[var(--text-muted)]">{new Date(item.created_at).toLocaleString()}</p>
