@@ -36,11 +36,7 @@ export default function App() {
           />
           <Route
             path="profile"
-            element={
-              <ProtectedRoute>
-                <Profile />
-              </ProtectedRoute>
-            }
+            element={<Profile />}
           />
           <Route
             path="settings"
